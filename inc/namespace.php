@@ -400,6 +400,12 @@ function process_response() {
 		return new \WP_Error( 'not-authenticated', esc_html__( 'Error: Authentication wasn\'t completed successfully.', 'wp-simple-saml' ) );
 	}
 
+	$key = 'wpsimplesaml_assertion_' . hash( 'sha256', $saml->getLastAssertionId() );
+	if ( get_site_transient( $key ) ) {
+		return new \WP_Error( 'saml-replay', esc_html__( 'Error: This authentication response has already been used.', 'wp-simple-saml' ) );
+	}
+	set_site_transient( $key, 1, max( $saml->getLastAssertionNotOnOrAfter() - time(), 0 ) + 180 );
+
 	return $saml;
 }
 
