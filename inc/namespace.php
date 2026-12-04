@@ -415,6 +415,19 @@ function get_sso_user() {
 		return $saml;
 	}
 
+	global $wpdb;
+	$assertion_id = $saml->getLastAssertionId();
+	$key = 'wpsimplesaml_used_assertion_' . hash( 'sha256', wp_json_encode( [ $saml->getSettings()->getIdPData()['entityId'], $assertion_id ] ) );
+	$table = $wpdb->get_blog_prefix( get_main_site_id() ) . 'options';
+	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name comes from wpdb.
+	$claimed = $assertion_id ? $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `$table` (option_name, option_value, autoload) VALUES (%s, '1', 'no')", $key ) ) : false;
+	if ( false === $claimed ) {
+		return new \WP_Error( 'assertion-storage-failed', esc_html__( 'Unable to record the SAML assertion. Please try signing in again.', 'wp-simple-saml' ) );
+	}
+	if ( 1 !== $claimed ) {
+		return new \WP_Error( 'replayed-assertion', esc_html__( 'This SAML assertion has already been used. Please start a new login.', 'wp-simple-saml' ) );
+	}
+
 	return get_or_create_wp_user( $saml );
 }
 
