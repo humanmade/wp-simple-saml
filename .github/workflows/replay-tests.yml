@@ -21,7 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Allow PHP 7.1 to authenticate
-        run: docker exec ${{ job.services.mysql.id }} mysql -uroot -preplay-test -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY 'replay-test'"
+        run: |
+          for i in $(seq 1 30); do docker exec ${{ job.services.mysql.id }} mysql -uroot -preplay-test -h 127.0.0.1 -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY 'replay-test'" && exit 0; sleep 2; done; exit 1
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}

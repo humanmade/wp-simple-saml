@@ -1,10 +1,9 @@
 <?php
+// phpcs:ignoreFile
 /**
  * SAML replay regression test: real php-saml validation and MySQL, stubbed WordPress.
  *
  * Usage: php tests/replay-test.php (needs a disposable MySQL; see SAML_DB_* below).
- *
- * phpcs:disable
  */
 
 namespace {
