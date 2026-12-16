@@ -1,0 +1,33 @@
+name: Replay tests
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        php: ['7.1', '8.3']
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: replay-test
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -preplay-test" --health-interval=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allow PHP 7.1 to authenticate
+        run: |
+          for i in $(seq 1 30); do docker exec ${{ job.services.mysql.id }} mysql -uroot -preplay-test -h 127.0.0.1 -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY 'replay-test'" && exit 0; sleep 2; done; exit 1
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mysqli, dom, openssl
+          coverage: none
+      - run: php tests/replay-test.php
+        env:
+          SAML_DB_PASSWORD: replay-test

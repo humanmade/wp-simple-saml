@@ -29,8 +29,13 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 namespace HumanMade\SimpleSaml;
 
+use Exception;
 use OneLogin\Saml2\Auth;
 use OneLogin\Saml2\Response as SAML2Response;
+use Throwable;
+use WP_Error;
+use WP_Site_Query;
+use WP_User;
 
 define( 'WP_SIMPLE_SAML_PLUGIN_FILE', __FILE__ );
 
@@ -184,7 +189,7 @@ function go_home() {
 /**
  * Get an instance of SAML2 Auth object
  *
- * @return False|\OneLogin\Saml2\Auth
+ * @return False|Auth
  */
 function instance() {
 	static $instance;
@@ -267,7 +272,7 @@ function action_verify() {
 			/**
 			 * Filters whether users should be added to sites they've not initially signed in to
 			 *
-			 * @param \WP_User $user
+			 * @param WP_User $user
 			 *
 			 * @return bool Whether to automatically add the user to the site using the default role
 			 */
@@ -286,7 +291,7 @@ function action_verify() {
 /**
  * Get metadata of SP
  *
- * @return string|\WP_Error
+ * @return string|WP_Error
  */
 function get_metadata() {
 	$settings = instance()->getSettings();
@@ -294,9 +299,9 @@ function get_metadata() {
 	try {
 		$metadata = $settings->getSPMetadata();
 		$errors   = $settings->validateMetadata( $metadata );
-	} catch ( \Throwable $e ) {
+	} catch ( Throwable $e ) {
 		$errors = $e->getMessage();
-	} catch ( \Exception $e ) {
+	} catch ( Exception $e ) {
 		$errors = $e->getMessage();
 	}
 
@@ -304,7 +309,7 @@ function get_metadata() {
 		return $metadata;
 	}
 
-	return new \WP_Error(
+	return new WP_Error(
 		'wpsimplesaml_invalid_settings',
 		esc_html__( 'Invalid SSO settings. Contact your administrator.', 'wp-simple-saml' ),
 		$errors
@@ -329,19 +334,19 @@ function action_metadata() {
 }
 
 /**
- * @return Auth|\WP_Error
+ * @return Auth|WP_Error
  */
 function process_response() {
 	$saml = instance();
 
 	if ( ! $saml ) {
-		return new \WP_Error( 'no-saml-instance', esc_html__( 'Unable to get instance of SAML2 Auth object.', 'wp-simple-saml' ) );
+		return new WP_Error( 'no-saml-instance', esc_html__( 'Unable to get instance of SAML2 Auth object.', 'wp-simple-saml' ) );
 	}
 
 	try {
 		$config = Admin\get_config();
 		if ( is_wp_error( $config ) ) {
-			return new \WP_Error( 'invalid-config', esc_html__( 'Unable to get config from SAML plugin.', 'wp-simple-saml' ) );
+			return new WP_Error( 'invalid-config', esc_html__( 'Unable to get config from SAML plugin.', 'wp-simple-saml' ) );
 		}
 
 		// Manually verify the Destination attribute, and spoof the current URL.
@@ -362,12 +367,12 @@ function process_response() {
 
 		}
 		$saml->processResponse();
-	} catch ( \Throwable $e ) {
+	} catch ( Throwable $e ) {
 		/* translators: %s = error message */
-		return new \WP_Error( 'invalid-saml', sprintf( esc_html__( 'Error: Could not parse the authentication response, please forward this error to your administrator: "%s"', 'wp-simple-saml' ), esc_html( $e->getMessage() ) ) );
-	} catch ( \Exception $e ) {
+		return new WP_Error( 'invalid-saml', sprintf( esc_html__( 'Error: Could not parse the authentication response, please forward this error to your administrator: "%s"', 'wp-simple-saml' ), esc_html( $e->getMessage() ) ) );
+	} catch ( Exception $e ) {
 		/* translators: %s = error message */
-		return new \WP_Error( 'invalid-saml', sprintf( esc_html__( 'Error: Could not parse the authentication response, please forward this error to your administrator: "%s"', 'wp-simple-saml' ), esc_html( $e->getMessage() ) ) );
+		return new WP_Error( 'invalid-saml', sprintf( esc_html__( 'Error: Could not parse the authentication response, please forward this error to your administrator: "%s"', 'wp-simple-saml' ), esc_html( $e->getMessage() ) ) );
 	} finally {
 		if ( isset( $original_host ) ) {
 			$_SERVER['HTTP_HOST'] = $original_host;
@@ -393,11 +398,11 @@ function process_response() {
 			);
 		}
 
-		return new \WP_Error( 'invalid-saml', $message );
+		return new WP_Error( 'invalid-saml', $message );
 	}
 
 	if ( ! $saml->isAuthenticated() ) {
-		return new \WP_Error( 'not-authenticated', esc_html__( 'Error: Authentication wasn\'t completed successfully.', 'wp-simple-saml' ) );
+		return new WP_Error( 'not-authenticated', esc_html__( 'Error: Authentication wasn\'t completed successfully.', 'wp-simple-saml' ) );
 	}
 
 	return $saml;
@@ -406,7 +411,7 @@ function process_response() {
 /**
  * Handle authentication responses
  *
- * @return \WP_User|\WP_Error
+ * @return WP_User|WP_Error
  */
 function get_sso_user() {
 	$saml = process_response();
@@ -415,17 +420,30 @@ function get_sso_user() {
 		return $saml;
 	}
 
+	global $wpdb;
+	$assertion_id = $saml->getLastAssertionId();
+	$key = 'wpsimplesaml_used_assertion_' . hash( 'sha256', wp_json_encode( [ $saml->getSettings()->getIdPData()['entityId'], $assertion_id ] ) );
+	$table = $wpdb->get_blog_prefix( get_main_site_id() ) . 'options';
+	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name comes from wpdb.
+	$claimed = $assertion_id ? $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `$table` (option_name, option_value, autoload) VALUES (%s, '1', 'no')", $key ) ) : false;
+	if ( false === $claimed ) {
+		return new WP_Error( 'assertion-storage-failed', esc_html__( 'Unable to record the SAML assertion. Please try signing in again.', 'wp-simple-saml' ) );
+	}
+	if ( 1 !== $claimed ) {
+		return new WP_Error( 'replayed-assertion', esc_html__( 'This SAML assertion has already been used. Please start a new login.', 'wp-simple-saml' ) );
+	}
+
 	return get_or_create_wp_user( $saml );
 }
 
 /**
  * Create a user and/or update his role based on SAML response
  *
- * @param \OneLogin\Saml2\Auth $saml
+ * @param Auth $saml
  *
- * @return \WP_User|\WP_Error
+ * @return WP_User|WP_Error
  */
-function get_or_create_wp_user( \OneLogin\Saml2\Auth $saml ) {
+function get_or_create_wp_user( Auth $saml ) {
 
 	$map        = get_attribute_map();
 	$attributes = $saml->getAttributes();
@@ -448,7 +466,7 @@ function get_or_create_wp_user( \OneLogin\Saml2\Auth $saml ) {
 	 * @param array  $attributes SAML Attributes parsed from SAMLResponse
 	 * @param string $name_id    Name ID from SAMLResponse
 	 *
-	 * @return null|false|\WP_User User object or false if not found
+	 * @return null|false|WP_User User object or false if not found
 	 */
 	$user = apply_filters( 'wpsimplesaml_match_user', null, $email, $attributes, $name_id );
 
@@ -492,14 +510,14 @@ function get_or_create_wp_user( \OneLogin\Saml2\Auth $saml ) {
 		/**
 		 * Used to handle post-user-creation logic, ie: role mapping
 		 *
-		 * @param \WP_User $user       User object
+		 * @param WP_User $user       User object
 		 * @param array    $attributes SAML Attributes passed from IdP
 		 */
 		do_action( 'wpsimplesaml_user_created', $user, $attributes );
 	}
 
 	if ( ! is_a( $user, 'WP_User' ) ) {
-		return new \WP_Error( 'invalid-user', esc_html__( 'Could not create a new user.', 'wp-simple-saml' ) );
+		return new WP_Error( 'invalid-user', esc_html__( 'Could not create a new user.', 'wp-simple-saml' ) );
 	}
 
 	return $user;
@@ -535,7 +553,7 @@ function get_attribute_map() {
  *
  * @see get_user_roles_from_sso()
  *
- * @param \WP_User $user       User object
+ * @param WP_User $user       User object
  * @param array    $attributes SAML Attributes
  */
 function map_user_roles( $user, array $attributes ) {
@@ -545,7 +563,7 @@ function map_user_roles( $user, array $attributes ) {
 	 *
 	 * @deprecated Remove this callback from `wpsimplesaml_user_created` instead
 	 *
-	 * @param \WP_User $user User object
+	 * @param WP_User $user User object
 	 *
 	 * @return bool Allow user role mapping
 	 */
@@ -594,7 +612,7 @@ function map_user_roles( $user, array $attributes ) {
 				}
 			}
 		} elseif ( ! isset( $roles['sites'] ) && isset( $roles['network'] ) ) {
-			$all_site_ids = new \WP_Site_Query( [
+			$all_site_ids = new WP_Site_Query( [
 				'network' => get_current_network_id(),
 				'fields'  => 'ids',
 				'number'  => 999,
@@ -621,7 +639,7 @@ function map_user_roles( $user, array $attributes ) {
 /**
  * Sign in the user, and store the auth cookie
  *
- * @param \WP_User $user
+ * @param WP_User $user
  */
 function signon( $user ) {
 	wp_set_auth_cookie( $user->ID, true, is_ssl() );
@@ -774,12 +792,12 @@ function is_sso_enabled_network_wide() {
 /**
  * Transform the roles array into a proper network roles array
  *
- * @param \WP_User $user
+ * @param WP_User $user
  * @param array    $attributes
  *
  * @return array
  */
-function get_user_roles_from_sso( \WP_User $user, array $attributes ) {
+function get_user_roles_from_sso( WP_User $user, array $attributes ) {
 
 	/**
 	 * Filter the role to apply for the new user
@@ -803,7 +821,7 @@ function get_user_roles_from_sso( \WP_User $user, array $attributes ) {
 	 *
 	 * @param array    $attributes SAML attributes
 	 * @param int      $user_id    User ID
-	 * @param \WP_User $user       User object
+	 * @param WP_User $user       User object
 	 *
 	 * @return string|array WP Role(s) to apply to the user
 	 */
